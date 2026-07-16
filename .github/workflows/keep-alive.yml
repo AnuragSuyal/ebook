@@ -1,0 +1,79 @@
+# =============================================================================
+# KEEP-ALIVE WORKFLOW FOR RENDER FREE-TIER DEPLOYMENTS
+# =============================================================================
+# This production-grade scheduled workflow prevents the Limitless Looks Render
+# free-tier container from spinning down after ~15 minutes of inactivity.
+# By hitting our lightweight /api/health route every 10 minutes, we ensure:
+# 1. Zero 30-60s cold starts when customers first hit the storefront.
+# 2. Instantaneous Razorpay webhook processing without race conditions or retry timeouts.
+#
+# NOTE ON GITHUB ACTIONS CRON TIMING:
+# GitHub Actions scheduled workflows are NOT guaranteed to trigger at the exact
+# second specified. Under heavy platform load (especially on public repositories),
+# cron executions may be delayed by 2 to 5+ minutes.
+# Why this is acceptable here: Render's idle sleep threshold is ~15 minutes,
+# while our cron cadence is every 10 minutes (`*/10 * * * *`), providing a 5-minute
+# safety buffer against GitHub scheduling jitter.
+
+name: Keep Alive
+
+# Concurrency group ensures that if GitHub queues a delayed scheduled run right
+# as a new scheduled or manual run is triggered, runs do not overlap or cancel each other out.
+# cancel-in-progress is set to false so any active ping completes cleanly without interruption.
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+on:
+  # Cron trigger: Executes every 10 minutes (`*/10 * * * *`) across all UTC days/hours.
+  schedule:
+    - cron: '*/10 * * * *'
+  
+  # Manual dispatch trigger: Allows operators to manually execute the ping
+  # directly from the GitHub Actions UI tab for verification during QA/staging testing.
+  workflow_dispatch:
+
+jobs:
+  ping:
+    name: Health Check Ping
+    runs-on: ubuntu-latest
+    timeout-minutes: 2 # Hard ceiling: ensure the job never hangs or consumes excess Actions minutes
+
+    steps:
+      # Step 1: Execute direct HTTP ping using curl.
+      # We intentionally do NOT use actions/checkout (no repository source files needed)
+      # nor third-party marketplace actions, ensuring minimal execution latency,
+      # zero checkout overhead, and minimal supply-chain security surface area.
+      - name: Send Warm-Up Ping to /api/health
+        env:
+          # Target endpoint URL MUST be securely stored in GitHub Repository Secrets
+          # (Settings -> Secrets and variables -> Actions -> New repository secret).
+          # Example secret value: https://limitless-looks.onrender.com/api/health
+          KEEP_ALIVE_URL: ${{ secrets.KEEP_ALIVE_URL }}
+        run: |
+          # Verify that the required repository secret is configured
+          if [ -z "$KEEP_ALIVE_URL" ]; then
+            echo "::error::KEEP_ALIVE_URL repository secret is not configured in GitHub Actions settings!"
+            echo "Please set KEEP_ALIVE_URL under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          echo "Pinging target endpoint: $KEEP_ALIVE_URL"
+          
+          # Execute HTTP request via curl:
+          # -s: Silent mode (suppressed progress bar)
+          # -o /dev/null: Discard response body payload (only status and headers matter)
+          # -w "%{http_code}": Output the numerical HTTP status code
+          # --max-time 20: 20-second timeout (sufficient to survive a cold start if one is occurring)
+          STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$KEEP_ALIVE_URL" || echo "000")
+
+          echo "Received HTTP status code: $STATUS_CODE"
+
+          # Enforce strict 200 OK assertion: fail step loudly if status code is anything else.
+          # This ensures red X status badges in the Actions tab and triggers automated failure alerts.
+          if [ "$STATUS_CODE" -ne 200 ]; then
+            echo "::error::Keep-alive ping failed! Expected exactly HTTP 200 OK, but received HTTP $STATUS_CODE."
+            exit 1
+          fi
+
+          echo "Health check verification successful (HTTP 200 OK). Service container is warm."

@@ -1,0 +1,147 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id             String        @id @default(uuid())
+  email          String        @unique
+  name           String?
+  role           String        @default("CUSTOMER") // CUSTOMER or ADMIN
+  avatarUrl      String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  orders         Order[]
+  unlockedVault  UserAccess[]
+  purchases      Purchase[]
+  reviews        Review[]
+}
+
+model Blueprint {
+  id              String       @id @default(uuid())
+  slug            String       @unique
+  title           String
+  tagline         String
+  description     String
+  price           Float        @default(29.0)
+  originalPrice   Float        @default(299.0)
+  pages           Int          @default(84)
+  coverUrl        String
+  pdfPath         String       @default("vault/limitless-looks-blueprint.pdf")
+  whatYouWillLearn String      // JSON string of string array
+  modules         String       // JSON string of detailed chapters
+  targetAudience  String       // JSON string of target audience traits
+  faqs            String       // JSON string of Q&As
+  previewContent  String       // JSON string of blurred preview pages
+  downloadsCount  Int          @default(0)
+  isEnabled       Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  orders          Order[]
+  unlockedUsers   UserAccess[]
+  purchases       Purchase[]
+  reviews         Review[]
+}
+
+model Order {
+  id               String    @id @default(uuid())
+  orderNumber      String    @unique
+  razorpayOrderId  String?   @unique
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  blueprintId      String
+  blueprint        Blueprint @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  amount           Int       // store in paise (smallest currency unit), never floats
+  currency         String    @default("INR")
+  status           String    @default("CREATED") // CREATED, ATTEMPTED, PAID, FAILED, CANCELLED, COMPLETED, PENDING
+  razorpayPaymentId String?
+  razorpaySignature String?
+  couponCode       String?
+  invoiceNumber    String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  payment          Payment?
+  purchase         Purchase?
+}
+
+model Payment {
+  id                  String    @id @default(uuid())
+  orderId             String    @unique
+  razorpayPaymentId   String    @unique
+  razorpaySignature   String
+  status              String    @default("PENDING") // PENDING, VERIFIED, FAILED
+  verifiedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  order               Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Purchase {
+  id          String    @id @default(uuid())
+  userId      String
+  blueprintId String
+  orderId     String    @unique
+  purchasedAt DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  blueprint   Blueprint @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, blueprintId])
+}
+
+model UserAccess {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  blueprintId String
+  blueprint   Blueprint @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  token       String    @unique
+  expiresAt   DateTime? // null means lifetime access
+  unlockedAt  DateTime  @default(now())
+
+  @@unique([userId, blueprintId])
+}
+
+model Coupon {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  discountPercent Float    @default(90.0)
+  usageLimit      Int      @default(100)
+  usedCount       Int      @default(0)
+  expiresAt       DateTime?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+}
+
+model Review {
+  id          String    @id @default(uuid())
+  blueprintId String
+  blueprint   Blueprint @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userName    String
+  userAvatar  String?
+  rating      Int       @default(5)
+  comment     String
+  verified    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  action    String
+  adminId   String
+  details   String   // JSON or text
+  ipAddress String?
+  createdAt DateTime @default(now())
+}
+
+model SiteSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String   // JSON string containing configuration
+  updatedAt DateTime @updatedAt
+}
