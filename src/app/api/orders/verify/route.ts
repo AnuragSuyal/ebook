@@ -55,22 +55,20 @@ export async function POST(req: NextRequest) {
 
     // 2. Recompute expected signature server-side
     const secret = process.env.RAZORPAY_KEY_SECRET;
-    let isSignatureValid = false;
-
-    // If live/configured key secret exists, compute HMAC SHA256 of `${razorpay_order_id}|${razorpay_payment_id}`
-    if (secret && !secret.includes("placeholder")) {
-      const expectedSignature = crypto
-        .createHmac("sha256", secret)
-        .update(`${order.razorpayOrderId || razorpay_order_id}|${razorpay_payment_id}`)
-        .digest("hex");
-
-      // Compare against razorpay_signature using timing-safe comparison
-      isSignatureValid = timingSafeStringEqual(expectedSignature, razorpay_signature);
-    } else {
-      // Sandbox / fallback mode when real secret not in environment or testing local simulated orders
-      isSignatureValid = (razorpay_payment_id.startsWith("pay_") || razorpay_payment_id.startsWith("rzp_")) &&
-                         (razorpay_signature.length > 5 || razorpay_signature === "free_unlock_signature");
+    if (!secret || secret.includes("placeholder")) {
+      return NextResponse.json(
+        { success: false, error: "Missing required RAZORPAY_KEY_SECRET in server environment." },
+        { status: 500 }
+      );
     }
+
+    const expectedSignature = crypto
+      .createHmac("sha256", secret)
+      .update(`${order.razorpayOrderId || razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+
+    // Compare against razorpay_signature using timing-safe comparison
+    const isSignatureValid = timingSafeStringEqual(expectedSignature, razorpay_signature);
 
     // 3. If signature invalid -> mark Payment FAILED, return 400. Do NOT unlock product.
     if (!isSignatureValid) {

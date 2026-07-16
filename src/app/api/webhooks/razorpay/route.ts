@@ -27,34 +27,39 @@ export async function POST(req: NextRequest) {
     const signature = req.headers.get("x-razorpay-signature");
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
 
-    if (secret && !secret.includes("placeholder")) {
-      if (!signature) {
-        await prisma.auditLog.create({
-          data: {
-            action: "WEBHOOK_VERIFICATION_FAILED",
-            adminId: "system_razorpay_webhook",
-            details: JSON.stringify({ reason: "Missing x-razorpay-signature header" })
-          }
-        }).catch(() => {});
-        return NextResponse.json({ success: false, error: "Missing x-razorpay-signature header" }, { status: 400 });
-      }
+    if (!secret || secret.includes("placeholder")) {
+      return NextResponse.json(
+        { success: false, error: "Missing required RAZORPAY_WEBHOOK_SECRET in server environment." },
+        { status: 500 }
+      );
+    }
 
-      const expectedSignature = crypto
-        .createHmac("sha256", secret)
-        .update(rawBody)
-        .digest("hex");
+    if (!signature) {
+      await prisma.auditLog.create({
+        data: {
+          action: "WEBHOOK_VERIFICATION_FAILED",
+          adminId: "system_razorpay_webhook",
+          details: JSON.stringify({ reason: "Missing x-razorpay-signature header" })
+        }
+      }).catch(() => {});
+      return NextResponse.json({ success: false, error: "Missing x-razorpay-signature header" }, { status: 400 });
+    }
 
-      // All signature comparisons must use timing-safe comparison per CLAUDE.md
-      if (!timingSafeStringEqual(expectedSignature, signature)) {
-        await prisma.auditLog.create({
-          data: {
-            action: "WEBHOOK_VERIFICATION_FAILED",
-            adminId: "system_razorpay_webhook",
-            details: JSON.stringify({ reason: "HMAC SHA256 timing-safe mismatch" })
-          }
-        }).catch(() => {});
-        return NextResponse.json({ success: false, error: "Invalid webhook signature" }, { status: 400 });
-      }
+    const expectedSignature = crypto
+      .createHmac("sha256", secret)
+      .update(rawBody)
+      .digest("hex");
+
+    // All signature comparisons must use timing-safe comparison per CLAUDE.md
+    if (!timingSafeStringEqual(expectedSignature, signature)) {
+      await prisma.auditLog.create({
+        data: {
+          action: "WEBHOOK_VERIFICATION_FAILED",
+          adminId: "system_razorpay_webhook",
+          details: JSON.stringify({ reason: "HMAC SHA256 timing-safe mismatch" })
+        }
+      }).catch(() => {});
+      return NextResponse.json({ success: false, error: "Invalid webhook signature" }, { status: 400 });
     }
 
     const payload = JSON.parse(rawBody);

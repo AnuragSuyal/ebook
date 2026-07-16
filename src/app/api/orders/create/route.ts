@@ -174,26 +174,37 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Call Razorpay Orders API server-side
-    let razorpayOrderId = `rzp_test_ord_${Date.now()}`;
-    if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && !process.env.RAZORPAY_KEY_ID.includes("placeholder")) {
-      try {
-        const razorpay = new Razorpay({
-          key_id: process.env.RAZORPAY_KEY_ID,
-          key_secret: process.env.RAZORPAY_KEY_SECRET
-        });
-        const rzpOrder = await razorpay.orders.create({
-          amount: amountInPaise,
-          currency: "INR",
-          receipt: orderNumber,
-          notes: {
-            productId: product.id,
-            userId: userRecord.id
-          }
-        });
-        razorpayOrderId = rzpOrder.id;
-      } catch (rzpErr: any) {
-        console.error("Razorpay API create order failed, using fallback/sandbox mode:", rzpErr);
-      }
+    const keyId = process.env.RAZORPAY_KEY_ID;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keyId || !keySecret || keyId.includes("placeholder") || keySecret.includes("placeholder")) {
+      return NextResponse.json(
+        { success: false, error: "Missing required Razorpay API credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) in server environment." },
+        { status: 500 }
+      );
+    }
+
+    let razorpayOrderId = "";
+    try {
+      const razorpay = new Razorpay({
+        key_id: keyId,
+        key_secret: keySecret
+      });
+      const rzpOrder = await razorpay.orders.create({
+        amount: amountInPaise,
+        currency: "INR",
+        receipt: orderNumber,
+        notes: {
+          productId: product.id,
+          userId: userRecord.id
+        }
+      });
+      razorpayOrderId = rzpOrder.id;
+    } catch (rzpErr: any) {
+      console.error("Razorpay API create order failed:", rzpErr);
+      return NextResponse.json(
+        { success: false, error: rzpErr?.message || "Failed to initialize order with Razorpay Gateway." },
+        { status: 500 }
+      );
     }
 
     // 4. Store Order record with status CREATED
